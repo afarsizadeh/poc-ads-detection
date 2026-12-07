@@ -1,0 +1,11 @@
+node_modules/
+frontend/dist/
+backend/.venv/
+models/
+.taste-skill/chrome*
+__pycache__/
+*.pyc
+.DS_Store
+.env
+*.safetensors
+backend/media/

@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from 'react'
+import Hls from 'hls.js'
+import type { StreamInfo } from '../types'
+import { AdBlueScreen } from './AdBlueScreen'
+
+export interface PlaybackTimes {
+  live: number
+  buffer: number
+  holding: boolean
+}
+
+interface Props {
+  stream: StreamInfo
+  showAd: boolean
+  adProbability: number
+  delaySeconds: number
+  onClock: (times: PlaybackTimes, liveVideo: HTMLVideoElement) => void
+  bufferRef: React.RefObject<HTMLVideoElement | null>
+}
+
+function attachHls(
+  video: HTMLVideoElement,
+  stream: StreamInfo,
+  onFatal: (message: string) => void,
+  quality: 'main' | 'preview',
+  delayed: boolean,
+) {
+  const src = stream.url
+  let hls: Hls | null = null
+  let retryTimer = 0
+  let retries = 0
+
+  if (Hls.isSupported()) {
+    hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: stream.kind === 'live' && !delayed,
+      ...(delayed
+        ? {
+            liveSyncDuration: 12,
+            liveMaxLatencyDuration: 50,
+            maxLiveSyncPlaybackRate: 1,
+            backBufferLength: 20,
+          }
+        : {}),
+      xhrSetup: (xhr) => {
+        xhr.withCredentials = false
+      },
+    })
+    hls.loadSource(src)
+    hls.attachMedia(video)
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      retries = 0
+      const withVideo = hls!.levels
+        .map((level, index) => ({ index, height: level.height || 0 }))
+        .filter((level) => level.height > 0)
+      if (withVideo.length > 1) {
+        const chosen =
+          quality === 'preview'
+            ? withVideo[0]
+            : [...withVideo].reverse().find((level) => level.height <= 800) ??
+              withVideo[withVideo.length - 1]
+        hls!.currentLevel = chosen.index
+      }
+      if (video.autoplay) void video.play().catch(() => undefined)
+    })
+    hls.on(Hls.Events.ERROR, (_e, data) => {
+      if (!data.fatal || !hls) return
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        retries += 1
+        window.clearTimeout(retryTimer)
+        const wait = Math.min(4000, 800 + retries * 200)
+        retryTimer = window.setTimeout(() => hls?.startLoad(), wait)
+        return
+      }
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retries < 4) {
+        retries += 1
+        hls.recoverMediaError()
+        return
+      }
+      onFatal('Live reel interrupted')
+    })
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = src
+    if (video.autoplay) void video.play().catch(() => undefined)
+  } else {
+    onFatal('This browser cannot play HLS')
+  }
+
+  return () => {
+    window.clearTimeout(retryTimer)
+    if (hls) hls.destroy()
+    video.removeAttribute('src')
+    video.load()
+  }
+}
+
+export function BroadcastPlayer({
+  stream,
+  showAd,
+  adProbability,
+  delaySeconds,
+  onClock,
+  bufferRef,
+}: Props) {
+  const liveRef = useRef<HTMLVideoElement | null>(null)
+  const localBufferRef = useRef<HTMLVideoElement | null>(null)
+  const delayRef = useRef(delaySeconds)
+  const lastSeekRef = useRef(0)
+  const [error, setError] = useState<string | null>(null)
+  const [liveOn, setLiveOn] = useState(false)
+  const [label, setLabel] = useState({ live: 0, buffer: 0, holding: true })
+
+  delayRef.current = delaySeconds
+
+  useEffect(() => {
+    const live = liveRef.current
+    const buffer = localBufferRef.current
+    if (!live || !buffer) return
+    bufferRef.current = buffer
+    setError(null)
+    setLiveOn(false)
+
+    const detachLive = attachHls(live, stream, setError, 'preview', false)
+    const detachBuffer = attachHls(buffer, stream, setError, 'main', stream.kind === 'live')
+    const onPlaying = () => setLiveOn(true)
+    live.addEventListener('playing', onPlaying)
+
+    return () => {
+      live.removeEventListener('playing', onPlaying)
+      detachLive()
+      detachBuffer()
+    }
+  }, [stream, bufferRef])
+
+  useEffect(() => {
+    let raf = 0
+    let labelAt = 0
+    const tick = () => {
+      const live = liveRef.current
+      const buffer = localBufferRef.current
+      if (live && buffer) {
+        const liveT = live.currentTime || 0
+        const delayNow = delayRef.current
+        const holding = liveT + 0.05 < delayNow
+        if (holding) {
+          if (!buffer.paused) buffer.pause()
+        } else {
+          const target = Math.max(0, liveT - delayNow)
+          const drifted = Math.abs((buffer.currentTime || 0) - target) > 0.6
+          const nowMs = performance.now()
+          if (drifted && nowMs - lastSeekRef.current > 1200) {
+            lastSeekRef.current = nowMs
+            buffer.currentTime = target
+          }
+          if (buffer.paused) void buffer.play().catch(() => undefined)
+        }
+        const bufferT = holding ? 0 : buffer.currentTime || 0
+        onClock({ live: liveT, buffer: bufferT, holding }, live)
+        const now = performance.now()
+        if (now - labelAt > 200) {
+          labelAt = now
+          setLabel({ live: liveT, buffer: bufferT, holding })
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [onClock])
+
+  const behind = label.holding ? 'Filling buffer' : `${Math.round(delaySeconds)}s behind`
+
+  return (
+    <div className="player">
+      <div className="player__chrome">
+        <div className="player__tags">
+          <span className={`dot ${!label.holding && liveOn ? 'is-live' : ''}`} />
+          <span>Buffer</span>
+          <span className="sep" />
+          <span>{behind}</span>
+          <span className="sep" />
+          <span>{stream.name}</span>
+        </div>
+      </div>
+      <div className="player__stage app-frame">
+        <video
+          ref={localBufferRef}
+          className="player__video"
+          playsInline
+          muted
+          autoPlay
+          controls={false}
+          crossOrigin="anonymous"
+        />
+        <AdBlueScreen active={showAd} probability={adProbability} clock={label.buffer} />
+        <div className="player__live">
+          <video
+            ref={liveRef}
+            playsInline
+            muted
+            autoPlay
+            controls={false}
+            crossOrigin="anonymous"
+            aria-label="Realtime broadcast"
+          />
+          <span className="player__live-tag">
+            <span className={`dot ${liveOn ? 'is-live' : ''}`} />
+            Live
+          </span>
+        </div>
+        {error && <div className="player__error">{error}</div>}
+      </div>
+    </div>
+  )
+}

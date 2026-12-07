@@ -1,0 +1,28 @@
+{
+  "palettes": [
+    "green-black-bone"
+  ],
+  "types": [
+    "chivo"
+  ],
+  "dealt": [
+    "urbanist",
+    "chivo",
+    "epilogue",
+    "geist",
+    "schibsted",
+    "host"
+  ],
+  "moments": [
+    {
+      "id": "pinned-chapters",
+      "at": "2026-12-06T11:59:58.266Z",
+      "seed": "725be4b9"
+    },
+    {
+      "id": "counter-rolls",
+      "at": "2026-12-06T11:59:58.266Z",
+      "seed": "725be4b9"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://localhost:5173/",
+ "root": null,
+ "kind": "software",
+ "category": "broadcast ad replacement",
+ "primary": "Open the studio",
+ "rounds": 3,
+ "start": "2026-12-06T11:59:36.856Z",
+ "by": "gate.mjs --start"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "slotcast",
+  "private": true,
+  "scripts": {
+    "dev": "bash run.sh",
+    "start": "bash run.sh",
+    "dev:web": "npm --prefix frontend run dev",
+    "dev:api": "backend/.venv/bin/uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8787",
+    "build": "npm --prefix frontend run build"
+  }
+}
