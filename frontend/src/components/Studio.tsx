@@ -11,7 +11,9 @@ import {
   formatLatency,
   mergeOverlapping,
   latestDecision,
-  slotsFromTicks,
+  confirmAds,
+  scoreAt,
+  slotsFromScores,
   splitSlot,
   toggleSlotKind,
   trimTicks,
@@ -21,11 +23,23 @@ import type {
   DecisionTick,
   ModelName,
   ModelStatus,
+  Quality,
   ScorePoint,
   StreamInfo,
   TimelineSlot,
 } from '../types'
-import { BUFFER_SECONDS, TICK_SECONDS } from '../types'
+import { AD_THRESHOLD, BUFFER_SECONDS, TICK_SECONDS } from '../types'
+
+function stored<T>(key: string, fallback: T, valid: (v: unknown) => boolean): T {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (raw == null) return fallback
+    const value = JSON.parse(raw)
+    return valid(value) ? (value as T) : fallback
+  } catch {
+    return fallback
+  }
+}
 import { BroadcastPlayer, type PlaybackTimes } from './BroadcastPlayer'
 import { DecisionLog } from './DecisionLog'
 import { ScoreChart } from './ScoreChart'
@@ -54,6 +68,32 @@ export function Studio() {
   const [juliaMs, setJuliaMs] = useState<number | null>(null)
   const [holding, setHolding] = useState(true)
   const [modelName, setModelName] = useState<ModelName>('minus')
+  const [threshold, setThreshold] = useState(() =>
+    stored('slotcast.threshold', AD_THRESHOLD, (v) => typeof v === 'number' && v >= 0.05 && v <= 0.99),
+  )
+  const [quality, setQuality] = useState<Quality>(() =>
+    stored<Quality>('slotcast.quality', 'low', (v) => ['low', 'medium', 'high', 'auto'].includes(v as string)),
+  )
+  const thresholdRef = useRef(threshold)
+  thresholdRef.current = threshold
+
+  useEffect(() => {
+    window.localStorage.setItem('slotcast.threshold', JSON.stringify(threshold))
+  }, [threshold])
+  useEffect(() => {
+    window.localStorage.setItem('slotcast.quality', JSON.stringify(quality))
+  }, [quality])
+
+  const judgedScores = useMemo(() => confirmAds(scores, threshold), [scores, threshold])
+  const judgedTicks = useMemo(
+    () =>
+      ticks.map((tick) => {
+        if (tick.pending) return tick
+        const match = judgedScores.find((score) => Math.abs(score.t - tick.t) <= 0.05)
+        return { ...tick, is_ad: match ? match.is_ad : false }
+      }),
+    [ticks, judgedScores],
+  )
   const modelLabel = model?.label ?? (modelName === 'minus' ? 'Minus v0.3' : 'Julia 2')
 
   useEffect(() => {
@@ -97,7 +137,7 @@ export function Studio() {
 
   const stream = streams.find((s) => s.id === streamId) ?? streams[0]
 
-  const autoSlots = useMemo(() => slotsFromTicks(ticks), [ticks])
+  const autoSlots = useMemo(() => slotsFromScores(judgedScores), [judgedScores])
   const slots = useMemo(
     () => mergeOverlapping([...autoSlots, ...manualSlots]),
     [autoSlots, manualSlots],
@@ -106,10 +146,9 @@ export function Studio() {
   const manualCover = slots.find(
     (slot) => slot.source === 'manual' && playhead >= slot.start && playhead < slot.end,
   )
-  const decision = latestDecision(ticks, playhead)
-  const showAd = manualCover
-    ? manualCover.kind === 'ad'
-    : Boolean(decision?.is_ad && decision.source !== 'heuristic')
+  const decision = latestDecision(judgedTicks, playhead)
+  const covering = scoreAt(judgedScores, playhead)
+  const showAd = manualCover ? manualCover.kind === 'ad' : Boolean(covering?.is_ad)
 
   const pump = useCallback(() => {
     if (decidingRef.current) return
@@ -133,7 +172,7 @@ export function Studio() {
     const generation = generationRef.current
     const channel = streamId
     decidingRef.current = true
-    void decideFrame(job.dataUrl, job.t, channel)
+    void decideFrame(job.dataUrl, job.t, channel, thresholdRef.current)
       .then((result) => {
         if (generationRef.current !== generation) return
         setLastProb(result.probability)
@@ -317,6 +356,7 @@ export function Studio() {
               delaySeconds={BUFFER_SECONDS}
               onClock={onClock}
               bufferRef={bufferRef}
+              quality={quality}
             />
           )}
         </div>
@@ -324,18 +364,62 @@ export function Studio() {
         <div className="studio__side">
           <ModelProgress
             status={model}
+            threshold={threshold}
             onRetry={() => {
               void startModel(true).then(setModel)
             }}
           />
-          <ScoreChart scores={scores} playhead={playhead} title={modelLabel} />
-          <DecisionLog ticks={ticks} bufferSeconds={BUFFER_SECONDS} />
+          <section className="settings" aria-label="Detection settings">
+            <label className="settings__row" htmlFor="ad-threshold">
+              <span>Ad threshold</span>
+              <span className="mono">{Math.round(threshold * 100)}%</span>
+            </label>
+            <div className="settings__slider">
+              <input
+                id="ad-threshold"
+                type="range"
+                min={5}
+                max={99}
+                step={1}
+                value={Math.round(threshold * 100)}
+                onChange={(e) => setThreshold(Number(e.target.value) / 100)}
+              />
+              <button
+                type="button"
+                className="settings__reset"
+                onClick={() => setThreshold(AD_THRESHOLD)}
+                disabled={Math.round(threshold * 100) === Math.round(AD_THRESHOLD * 100)}
+              >
+                Reset to {Math.round(AD_THRESHOLD * 100)}%
+              </button>
+            </div>
+            <div className="settings__row">
+              <span id="quality-label">Picture quality</span>
+            </div>
+            <div className="segmented" role="radiogroup" aria-labelledby="quality-label">
+              {(['low', 'medium', 'high', 'auto'] as const).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  role="radio"
+                  aria-checked={quality === q}
+                  className={quality === q ? 'is-on' : ''}
+                  onClick={() => setQuality(q)}
+                >
+                  {q === 'low' ? 'Low' : q === 'medium' ? '480p' : q === 'high' ? 'Best' : 'Auto'}
+                </button>
+              ))}
+            </div>
+          </section>
+          <ScoreChart scores={judgedScores} playhead={playhead} title={modelLabel} threshold={threshold} />
+          <DecisionLog ticks={judgedTicks} bufferSeconds={BUFFER_SECONDS} />
         </div>
       </div>
 
       <TimelineEditor
         slots={slots}
-        scores={scores}
+        threshold={threshold}
+        scores={judgedScores}
         juliaMs={juliaMs}
         modelLabel={modelLabel}
         playhead={playhead}

@@ -1,4 +1,4 @@
-import type { DecisionTick, SlotKind, TimelineSlot } from '../types'
+import type { DecisionTick, ScorePoint, SlotKind, TimelineSlot } from '../types'
 import { TICK_SECONDS } from '../types'
 
 export function uid(prefix = 's'): string {
@@ -26,6 +26,64 @@ export function slotsFromTicks(ticks: DecisionTick[]): TimelineSlot[] {
     })
   }
   return out
+}
+
+/** Scores further apart than this are a real hole in the history, not a skipped frame. */
+const MAX_GAP_SECONDS = 6
+
+/**
+ * Only a run of model scores at or above the threshold lasting at least
+ * minSeconds counts as an ad; shorter spikes are treated as noise.
+ */
+export function confirmAds<T extends ScorePoint>(scores: T[], threshold: number, minSeconds = 3): T[] {
+  const sorted = [...scores].sort((a, b) => a.t - b.t)
+  const hot = sorted.map((s) => s.source !== 'heuristic' && s.probability >= threshold)
+  const out = sorted.map((s) => ({ ...s, is_ad: false }))
+  let i = 0
+  while (i < sorted.length) {
+    if (!hot[i]) {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < sorted.length && hot[j + 1] && sorted[j + 1].t - sorted[j].t <= MAX_GAP_SECONDS) j++
+    const length = sorted[j].t - sorted[i].t + TICK_SECONDS
+    if (length >= minSeconds - 0.05) for (let k = i; k <= j; k++) out[k].is_ad = true
+    i = j + 1
+  }
+  return out
+}
+
+/** Continuous slots: each score covers up to the next one, so the bar has no holes. */
+export function slotsFromScores(scores: ScorePoint[]): TimelineSlot[] {
+  const out: TimelineSlot[] = []
+  for (let i = 0; i < scores.length; i++) {
+    const s = scores[i]
+    const next = scores[i + 1]
+    const end = next && next.t - s.t <= MAX_GAP_SECONDS ? next.t : s.t + TICK_SECONDS
+    if (end <= s.t) continue
+    out.push({
+      id: `auto_${s.t.toFixed(2)}`,
+      start: s.t,
+      end,
+      kind: s.is_ad ? 'ad' : 'programme',
+      source: 'auto',
+      probability: s.probability,
+    })
+  }
+  return mergeOverlapping(out)
+}
+
+/** The confirmed score covering t, if any. */
+export function scoreAt<T extends ScorePoint>(scores: T[], t: number): T | null {
+  for (let i = scores.length - 1; i >= 0; i--) {
+    const s = scores[i]
+    if (s.t > t + 0.05) continue
+    const next = scores[i + 1]
+    const end = next && next.t - s.t <= MAX_GAP_SECONDS ? next.t : s.t + TICK_SECONDS
+    return t < end ? s : null
+  }
+  return null
 }
 
 /**

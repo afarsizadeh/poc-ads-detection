@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import type { StreamInfo } from '../types'
+import type { Quality, StreamInfo } from '../types'
 import { AdBlueScreen } from './AdBlueScreen'
+
+/** Level index for a quality choice; -1 hands control back to hls.js ABR. */
+function pickLevel(hls: Hls, quality: Quality | 'preview'): number {
+  const withVideo = hls.levels
+    .map((level, index) => ({ index, height: level.height || 0 }))
+    .filter((level) => level.height > 0)
+    .sort((a, b) => a.height - b.height)
+  if (quality === 'auto' || withVideo.length < 2) return -1
+  if (quality === 'low' || quality === 'preview') return withVideo[0].index
+  if (quality === 'high') return withVideo[withVideo.length - 1].index
+  return ([...withVideo].reverse().find((level) => level.height <= 480) ?? withVideo[0]).index
+}
 
 export interface PlaybackTimes {
   live: number
@@ -16,14 +28,16 @@ interface Props {
   delaySeconds: number
   onClock: (times: PlaybackTimes, liveVideo: HTMLVideoElement) => void
   bufferRef: React.RefObject<HTMLVideoElement | null>
+  quality: Quality
 }
 
 function attachHls(
   video: HTMLVideoElement,
   stream: StreamInfo,
   onFatal: (message: string) => void,
-  quality: 'main' | 'preview',
+  quality: () => Quality | 'preview',
   delayed: boolean,
+  onHls?: (hls: Hls | null) => void,
 ) {
   const src = stream.url
   let hls: Hls | null = null
@@ -48,19 +62,10 @@ function attachHls(
     })
     hls.loadSource(src)
     hls.attachMedia(video)
+    onHls?.(hls)
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       retries = 0
-      const withVideo = hls!.levels
-        .map((level, index) => ({ index, height: level.height || 0 }))
-        .filter((level) => level.height > 0)
-      if (withVideo.length > 1) {
-        const chosen =
-          quality === 'preview'
-            ? withVideo[0]
-            : [...withVideo].reverse().find((level) => level.height <= 800) ??
-              withVideo[withVideo.length - 1]
-        hls!.currentLevel = chosen.index
-      }
+      hls!.currentLevel = pickLevel(hls!, quality())
       if (video.autoplay) void video.play().catch(() => undefined)
     })
     hls.on(Hls.Events.ERROR, (_e, data) => {
@@ -88,6 +93,7 @@ function attachHls(
 
   return () => {
     window.clearTimeout(retryTimer)
+    onHls?.(null)
     if (hls) hls.destroy()
     video.removeAttribute('src')
     video.load()
@@ -101,10 +107,13 @@ export function BroadcastPlayer({
   delaySeconds,
   onClock,
   bufferRef,
+  quality,
 }: Props) {
   const liveRef = useRef<HTMLVideoElement | null>(null)
   const localBufferRef = useRef<HTMLVideoElement | null>(null)
   const pipRef = useRef<HTMLCanvasElement | null>(null)
+  const bufferHlsRef = useRef<Hls | null>(null)
+  const qualityRef = useRef(quality)
   const delayRef = useRef(delaySeconds)
   const lastSeekRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
@@ -121,8 +130,17 @@ export function BroadcastPlayer({
     setError(null)
     setLiveOn(false)
 
-    const detachLive = attachHls(live, stream, setError, 'preview', false)
-    const detachBuffer = attachHls(buffer, stream, setError, 'main', stream.kind === 'live')
+    const detachLive = attachHls(live, stream, setError, () => 'preview', false)
+    const detachBuffer = attachHls(
+      buffer,
+      stream,
+      setError,
+      () => qualityRef.current,
+      stream.kind === 'live',
+      (hls) => {
+        bufferHlsRef.current = hls
+      },
+    )
     const onPlaying = () => setLiveOn(true)
     live.addEventListener('playing', onPlaying)
 
@@ -132,6 +150,12 @@ export function BroadcastPlayer({
       detachBuffer()
     }
   }, [stream, bufferRef])
+
+  useEffect(() => {
+    qualityRef.current = quality
+    const hls = bufferHlsRef.current
+    if (hls && hls.levels.length) hls.nextLevel = pickLevel(hls, quality)
+  }, [quality])
 
   useEffect(() => {
     let raf = 0

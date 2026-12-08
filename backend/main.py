@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = Path(os.environ.get("JULIA2_DIR", ROOT / "models" / "Julia-2"))
 REPO_ID = "SupersonicLabs/Julia-2"
 PRECISION = os.environ.get("JULIA2_PRECISION", "int4")
-AD_THRESHOLD = float(os.environ.get("AD_THRESHOLD", "0.55"))
+AD_THRESHOLD = float(os.environ.get("AD_THRESHOLD", "0.70"))
 
 app = FastAPI(title="Slotcast", version="0.1.0")
 app.add_middleware(
@@ -267,6 +267,7 @@ class DecideRequest(BaseModel):
     image_base64: str = Field(..., description="JPEG/PNG data URL or raw base64")
     t: float = Field(..., description="Stream clock seconds")
     channel: str = "live"
+    threshold: float | None = Field(None, ge=0.0, le=1.0, description="Ad cut-off from the studio panel")
 
 
 class DecideResponse(BaseModel):
@@ -571,6 +572,7 @@ def decide(body: DecideRequest) -> DecideResponse:
 
     source = "heuristic"
     conf = 0.0
+    cutoff = AD_THRESHOLD if body.threshold is None else body.threshold
     active = _active
     state = _status_for(active)
     runner = None
@@ -589,7 +591,7 @@ def decide(body: DecideRequest) -> DecideResponse:
             latency = (time.perf_counter() - t0) * 1000
             return DecideResponse(
                 t=body.t,
-                is_ad=p >= AD_THRESHOLD,
+                is_ad=p >= cutoff,
                 probability=round(p, 4),
                 confidence=round(conf, 4),
                 source=source,
@@ -601,7 +603,7 @@ def decide(body: DecideRequest) -> DecideResponse:
         conf = abs(2 * p - 1)
 
     latency = (time.perf_counter() - t0) * 1000
-    is_ad = p >= AD_THRESHOLD
+    is_ad = p >= cutoff
     return DecideResponse(
         t=body.t,
         is_ad=is_ad,

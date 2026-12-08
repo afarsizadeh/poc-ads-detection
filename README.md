@@ -30,7 +30,7 @@ While Julia 2 downloads, the API falls back to a light visual **heuristic** so t
 | --- | --- | --- |
 | `JULIA2_DIR` | `../models/Julia-2` | Local model folder |
 | `JULIA2_PRECISION` | `int4` | `int4` / `int8` / `bf16` |
-| `AD_THRESHOLD` | `0.55` | Probability to open an ad slot |
+| `AD_THRESHOLD` | `0.70` | Default probability to open an ad slot (the studio slider overrides it) |
 
 ## Live reel
 

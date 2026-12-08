@@ -54,4 +54,6 @@ export interface StreamInfo {
 
 export const BUFFER_SECONDS = 10
 export const TICK_SECONDS = 1
-export const AD_THRESHOLD = 0.55
+export const AD_THRESHOLD = 0.7
+
+export type Quality = 'low' | 'medium' | 'high' | 'auto'

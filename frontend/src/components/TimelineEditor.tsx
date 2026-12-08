@@ -1,10 +1,11 @@
 import { useMemo, useRef } from 'react'
 import type { ScorePoint, TimelineSlot } from '../types'
-import { AD_THRESHOLD, TICK_SECONDS } from '../types'
+import { TICK_SECONDS } from '../types'
 import { formatLatency, formatTime } from '../lib/timeline'
 
 interface Props {
   slots: TimelineSlot[]
+  threshold: number
   scores: ScorePoint[]
   juliaMs: number | null
   modelLabel: string
@@ -18,6 +19,7 @@ interface Props {
 
 export function TimelineEditor({
   slots,
+  threshold,
   scores,
   juliaMs,
   modelLabel,
@@ -123,13 +125,13 @@ export function TimelineEditor({
             <line
               x1={0}
               x2={span}
-              y1={(1 - AD_THRESHOLD) * 0.84 + 0.08}
-              y2={(1 - AD_THRESHOLD) * 0.84 + 0.08}
+              y1={(1 - threshold) * 0.84 + 0.08}
+              y2={(1 - threshold) * 0.84 + 0.08}
               className="score-line score-threshold"
             />
             {scores.map((score, index) => {
               const next = scores[index + 1]
-              if (!next || next.t - score.t > TICK_SECONDS * 2.5) return null
+              if (!next || next.t - score.t > TICK_SECONDS * 6) return null
               if (next.t < origin || score.t > origin + span) return null
               const y = (p: number) => (1 - p) * 0.84 + 0.08
               return (

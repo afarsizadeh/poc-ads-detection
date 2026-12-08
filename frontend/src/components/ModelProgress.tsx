@@ -3,10 +3,11 @@ import { formatBytes } from '../lib/api'
 
 interface Props {
   status: ModelStatus | null
+  threshold: number
   onRetry: () => void
 }
 
-export function ModelProgress({ status, onRetry }: Props) {
+export function ModelProgress({ status, threshold, onRetry }: Props) {
   if (!status) {
     return (
       <div className="model-card" data-enter>
@@ -52,7 +53,7 @@ export function ModelProgress({ status, onRetry }: Props) {
           </button>
         </div>
       )}
-      {ready && <p className="hint">Scoring every second. Ad at 55% or above.</p>}
+      {ready && <p className="hint">Scoring every second. Ad at {Math.round(threshold * 100)}% or above.</p>}
     </div>
   )
 }

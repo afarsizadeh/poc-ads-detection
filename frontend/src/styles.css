@@ -253,7 +253,7 @@ select {
 
 .studio__side {
   display: grid;
-  grid-template-rows: auto 132px minmax(0, 1fr);
+  grid-template-rows: auto auto 132px minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -436,8 +436,79 @@ select {
   opacity: 0.8;
 }
 
+.settings {
+  display: grid;
+  gap: 6px;
+}
+
+.settings__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13px;
+  color: var(--p-muted);
+}
+
+.settings__slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings__slider input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--ad);
+}
+
+.settings__reset {
+  border: 0;
+  background: none;
+  color: var(--p-accent);
+  font: 500 12px var(--font-text);
+  cursor: pointer;
+  padding: 4px 0;
+  white-space: nowrap;
+}
+
+.settings__reset:disabled {
+  color: var(--p-muted);
+  cursor: default;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.segmented button {
+  border: 0;
+  border-radius: 6px;
+  min-height: 28px;
+  background: transparent;
+  color: var(--p-muted);
+  font: 500 12px var(--font-text);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.segmented button:hover {
+  color: var(--p-ink);
+}
+
+.segmented button.is-on {
+  background: var(--p-surface);
+  color: var(--p-ink);
+  box-shadow: 0 0 0 1px rgba(227, 226, 218, 0.18);
+}
+
 .model-card,
 .log,
+.settings,
 .chart {
   background: var(--p-surface);
   border: 1px solid rgba(227, 226, 218, 0.08);

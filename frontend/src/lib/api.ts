@@ -50,11 +50,12 @@ export async function decideFrame(
   imageBase64: string,
   t: number,
   channel: string,
+  threshold: number,
 ): Promise<DecisionTick> {
   const res = await fetch('/api/decide', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image_base64: imageBase64, t, channel }),
+    body: JSON.stringify({ image_base64: imageBase64, t, channel, threshold }),
   })
   if (!res.ok) {
     const text = await res.text()

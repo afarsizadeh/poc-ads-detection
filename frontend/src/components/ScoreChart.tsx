@@ -1,18 +1,19 @@
 import type { ScorePoint } from '../types'
-import { AD_THRESHOLD, TICK_SECONDS } from '../types'
+import { TICK_SECONDS } from '../types'
 import { formatLatency, formatTime } from '../lib/timeline'
 
 interface Props {
   scores: ScorePoint[]
   playhead: number
   title: string
+  threshold: number
 }
 
 const WINDOW = 120
 const WIDTH = 300
 const HEIGHT = 48
 
-export function ScoreChart({ scores, playhead, title }: Props) {
+export function ScoreChart({ scores, playhead, title, threshold }: Props) {
   const latest = scores[scores.length - 1]
   const end = latest ? latest.t : 0
   const start = end - WINDOW
@@ -24,7 +25,7 @@ export function ScoreChart({ scores, playhead, title }: Props) {
       : null
   const y = (probability: number) => (1 - probability) * (HEIGHT - 8) + 4
   const x = (t: number) => ((t - start) / WINDOW) * WIDTH
-  const thresholdY = y(AD_THRESHOLD)
+  const thresholdY = y(threshold)
   const playX = x(playhead)
   const showPlay = playhead >= start && playhead <= end + 2
 
@@ -45,7 +46,7 @@ export function ScoreChart({ scores, playhead, title }: Props) {
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label="Ad probability">
           <line x1={0} x2={WIDTH} y1={thresholdY} y2={thresholdY} className="chart__threshold" />
           <text x={2} y={thresholdY - 3} className="chart__label">
-            55%
+            {Math.round(threshold * 100)}%
           </text>
           {visible.map((score, index) => {
             const next = visible[index + 1]
