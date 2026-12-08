@@ -52,6 +52,7 @@ export interface StreamInfo {
   note: string
   group?: string
   logo?: string
+  flag?: string
 }
 
 export const BUFFER_SECONDS = 10

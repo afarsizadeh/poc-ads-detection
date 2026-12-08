@@ -708,8 +708,15 @@ def _probe_channels(urls: list[str]) -> None:
                 _dead_channels.add(url)
 
 
+from catalog import ensure_catalog, router as catalog_router  # noqa: E402
+
+app.include_router(catalog_router)
+
+
 @app.on_event("startup")
 def _warm_playlists() -> None:
+    ensure_catalog()
+
     def warm() -> None:
         for code, country, url in IPTV_PLAYLISTS:
             _playlist_channels(code, country, url)

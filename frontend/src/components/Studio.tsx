@@ -8,6 +8,7 @@ import {
   subscribeModelProgress,
 } from '../lib/api'
 import { ChannelPicker } from './ChannelPicker'
+import { ChannelSearch } from './ChannelSearch'
 import {
   formatLatency,
   mergeOverlapping,
@@ -136,7 +137,18 @@ export function Studio() {
     return subscribeModelProgress(setModel)
   }, [])
 
-  const stream = streams.find((s) => s.id === streamId) ?? streams[0]
+  const [picked, setPicked] = useState<StreamInfo[]>([])
+  const allStreams = useMemo(() => [...streams, ...picked], [streams, picked])
+  const pickFromCatalog = (s: StreamInfo) => {
+    const known = allStreams.find((x) => x.url === s.url)
+    if (known) {
+      setStreamId(known.id)
+      return
+    }
+    setPicked((prev) => [...prev, s])
+    setStreamId(s.id)
+  }
+  const stream = allStreams.find((s) => s.id === streamId) ?? allStreams[0]
 
   const autoSlots = useMemo(() => slotsFromScores(judgedScores), [judgedScores])
   const slots = useMemo(
@@ -327,7 +339,8 @@ export function Studio() {
               <option value="julia2">Julia 2</option>
             </select>
           </label>
-          <ChannelPicker streams={streams} value={streamId} onChange={setStreamId} />
+          <ChannelPicker streams={allStreams} value={streamId} onChange={setStreamId} />
+          <ChannelSearch currentUrl={stream?.url} onPick={pickFromCatalog} />
           <button
             type="button"
             className={`btn ${running ? 'btn--tonal' : 'btn--solid'}`}
@@ -350,8 +363,8 @@ export function Studio() {
               bufferRef={bufferRef}
               quality={quality}
               onSkip={() => {
-                const i = streams.findIndex((s) => s.id === stream.id)
-                if (streams.length > 1) setStreamId(streams[(i + 1) % streams.length].id)
+                const i = allStreams.findIndex((s) => s.id === stream.id)
+                if (allStreams.length > 1) setStreamId(allStreams[(i + 1) % allStreams.length].id)
               }}
             />
           )}

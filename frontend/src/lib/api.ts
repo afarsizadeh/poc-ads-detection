@@ -19,6 +19,30 @@ export async function fetchStreams(): Promise<StreamInfo[]> {
   return data.streams
 }
 
+export interface CatalogFacets {
+  loading: boolean
+  error: string | null
+  total: number
+  countries: { code: string; name: string; flag: string; count: number }[]
+  categories: { name: string; count: number }[]
+}
+
+export async function fetchCatalogFacets(): Promise<CatalogFacets> {
+  const res = await fetch('/api/iptv/facets')
+  if (!res.ok) throw new Error('Could not load the channel catalogue')
+  return res.json()
+}
+
+export async function searchCatalog(
+  params: { q: string; country: string; category: string },
+  signal?: AbortSignal,
+): Promise<{ loading: boolean; total: number; results: StreamInfo[] }> {
+  const qs = new URLSearchParams({ ...params, limit: '60' })
+  const res = await fetch(`/api/iptv/search?${qs}`, { signal })
+  if (!res.ok) throw new Error('Search failed')
+  return res.json()
+}
+
 export async function startModel(force = false): Promise<ModelStatus> {
   const q = force ? '?force=true' : ''
   const res = await fetch(`/api/model/start${q}`, { method: 'POST' })
