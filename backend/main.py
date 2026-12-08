@@ -23,6 +23,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from PIL import Image
 
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = Path(os.environ.get("JULIA2_DIR", ROOT / "models" / "Julia-2"))
 REPO_ID = "SupersonicLabs/Julia-2"
@@ -272,7 +274,7 @@ class DecideResponse(BaseModel):
     is_ad: bool
     probability: float
     confidence: float
-    source: str  # julia2 | heuristic
+    source: str  # minus | julia2 | heuristic
     latency_ms: float
     message: str
 
@@ -336,33 +338,194 @@ def _julia_decide(img: Image.Image) -> tuple[float, float, str]:
     return p, conf, "julia2"
 
 
+# --- Minus v0.3 (TheGarageDev/Minus-v0.3): d1-omni-600M fine-tuned on real TV frames ---
+
+MINUS_DIR = Path(os.environ.get("MINUS_DIR", ROOT / "models" / "Minus-v0.3"))
+MINUS_REPO = "TheGarageDev/Minus-v0.3"
+MINUS_FILES = ("*.json", "*.py", "model.safetensors", "LICENSE")
+MINUS_WEIGHT_BYTES = 2_348_774_500
+MINUS_SIZE = 320
+MINUS_QUESTION = {"ad": {"type": "noul", "instructions": "Is this TV frame an advertisement?"}}
+
+MODELS = {
+    "minus": {"label": "Minus v0.3", "repo": MINUS_REPO},
+    "julia2": {"label": "Julia 2", "repo": REPO_ID},
+}
+_active = os.environ.get("AD_MODEL", "minus") if os.environ.get("AD_MODEL", "minus") in MODELS else "minus"
+_minus: Any = None
+_minus_lock = threading.Lock()
+_minus_state: dict[str, Any] = {
+    "status": "idle",
+    "progress": 0.0,
+    "downloaded_bytes": 0,
+    "total_bytes": MINUS_WEIGHT_BYTES,
+    "message": "Waiting to start",
+    "error": None,
+    "precision": "fp32",
+}
+
+
+def _set_minus(**kwargs: Any) -> None:
+    with _lock:
+        _minus_state.update(kwargs)
+
+
+def _minus_weight() -> Path:
+    return MINUS_DIR / "model.safetensors"
+
+
+def _minus_on_disk() -> bool:
+    w = _minus_weight()
+    return (
+        w.is_file()
+        and w.stat().st_size >= int(MINUS_WEIGHT_BYTES * 0.99)
+        and (MINUS_DIR / "modeling_d1.py").is_file()
+        and (MINUS_DIR / "config.json").is_file()
+    )
+
+
+def _minus_partial_bytes() -> int:
+    if _minus_weight().is_file():
+        return _minus_weight().stat().st_size
+    best = 0
+    cache = MINUS_DIR / ".cache" / "huggingface" / "download"
+    if cache.is_dir():
+        for path in cache.rglob("*.incomplete"):
+            try:
+                best = max(best, path.stat().st_size)
+            except OSError:
+                pass
+    return best
+
+
+def _load_minus() -> None:
+    global _minus
+    import torch
+    from transformers import AutoModel
+
+    _set_minus(status="installing", progress=0.97, message="Loading Minus v0.3 into memory…")
+    model = AutoModel.from_pretrained(str(MINUS_DIR), trust_remote_code=True, dtype=torch.float32)
+    model.eval()
+    _minus = model
+    size = _minus_weight().stat().st_size
+    _set_minus(
+        status="ready",
+        progress=1.0,
+        downloaded_bytes=size,
+        total_bytes=size,
+        message="Minus v0.3 ready",
+        error=None,
+    )
+
+
+def _download_minus() -> None:
+    try:
+        if not _minus_on_disk():
+            from huggingface_hub import snapshot_download
+
+            _set_minus(status="downloading", progress=0.02, message="Downloading Minus v0.3…", error=None)
+            stop = threading.Event()
+
+            def watch() -> None:
+                while not stop.wait(0.6):
+                    done = _minus_partial_bytes()
+                    _set_minus(
+                        downloaded_bytes=done,
+                        progress=min(0.9, done / MINUS_WEIGHT_BYTES),
+                        message="Downloading Minus v0.3 weights…",
+                    )
+
+            threading.Thread(target=watch, daemon=True).start()
+            try:
+                snapshot_download(MINUS_REPO, local_dir=str(MINUS_DIR), allow_patterns=list(MINUS_FILES))
+            finally:
+                stop.set()
+            if not _minus_on_disk():
+                raise RuntimeError("Minus weights incomplete")
+        _load_minus()
+    except Exception as exc:  # noqa: BLE001
+        _set_minus(status="error", message="Minus download or load failed", error=str(exc))
+
+
+def ensure_minus_async(*, force: bool = False) -> None:
+    with _lock:
+        status = _minus_state["status"]
+        if not force and status in ("downloading", "installing", "ready"):
+            return
+        _minus_state.update(status="downloading", progress=0.01, message="Starting Minus v0.3…", error=None)
+    threading.Thread(target=_download_minus, daemon=True).start()
+
+
+def _minus_decide(img: Image.Image) -> tuple[float, float, str]:
+    import torch
+
+    assert _minus is not None
+    frame = img.resize((MINUS_SIZE, MINUS_SIZE), Image.Resampling.BILINEAR)
+    with _minus_lock, torch.inference_mode():
+        result = _minus.system_one(None, MINUS_QUESTION, images=[frame])
+    ad = result["answers"]["ad"]
+    p = float(ad["noul"])
+    conf = float(ad.get("confidence", abs(2 * p - 1)))
+    return p, conf, "minus"
+
+
+def _status_for(name: str) -> dict[str, Any]:
+    with _lock:
+        state = dict(_minus_state if name == "minus" else _download)
+    state.update(name=name, label=MODELS[name]["label"], repo=MODELS[name]["repo"])
+    return state
+
+
+def _ensure(name: str, *, force: bool = False) -> None:
+    if name == "minus":
+        ensure_minus_async(force=force)
+    else:
+        ensure_model_async(force=force)
+
+
 @app.on_event("startup")
 async def startup() -> None:
     from reel import start_reel
 
     start_reel()
-    ensure_model_async()
+    _ensure(_active)
 
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    d = _get_download()
+    d = _status_for(_active)
     return {
         "ok": True,
         "model": d["status"],
-        "precision": PRECISION,
+        "active": _active,
+        "precision": d["precision"],
         "threshold": AD_THRESHOLD,
     }
 
 
+@app.get("/api/models")
+def list_models() -> dict[str, Any]:
+    return {"active": _active, "models": [_status_for(name) for name in MODELS]}
+
+
+@app.post("/api/model/select")
+def model_select(name: str) -> dict[str, Any]:
+    global _active
+    if name not in MODELS:
+        raise HTTPException(404, f"Unknown model {name}")
+    _active = name
+    _ensure(name)
+    return _status_for(name)
+
+
 @app.get("/api/model/status")
 def model_status() -> dict[str, Any]:
-    return _get_download()
+    return _status_for(_active)
 
 
 @app.post("/api/model/start")
 def model_start(force: bool = False) -> dict[str, Any]:
-    if force:
+    if force and _active == "julia2":
         with _lock:
             _download.update(
                 {
@@ -372,8 +535,8 @@ def model_start(force: bool = False) -> dict[str, Any]:
                     "error": None,
                 }
             )
-    ensure_model_async(force=force)
-    return _get_download()
+    _ensure(_active, force=force)
+    return _status_for(_active)
 
 
 @app.get("/api/model/progress")
@@ -408,14 +571,21 @@ def decide(body: DecideRequest) -> DecideResponse:
 
     source = "heuristic"
     conf = 0.0
-    state = _get_download()
-    if state["status"] == "ready" and _runtime is not None:
+    active = _active
+    state = _status_for(active)
+    runner = None
+    if state["status"] == "ready":
+        if active == "minus" and _minus is not None:
+            runner = _minus_decide
+        elif active == "julia2" and _runtime is not None:
+            runner = _julia_decide
+    if runner is not None:
         try:
-            p, conf, source = _julia_decide(img)
+            p, conf, source = runner(img)
         except Exception as exc:  # noqa: BLE001
             p, source = _heuristic_decide(img)
             conf = abs(2 * p - 1)
-            msg = f"Julia-2 error, heuristic used: {exc}"
+            msg = f"{MODELS[active]['label']} error, heuristic used: {exc}"
             latency = (time.perf_counter() - t0) * 1000
             return DecideResponse(
                 t=body.t,
@@ -443,9 +613,31 @@ def decide(body: DecideRequest) -> DecideResponse:
     )
 
 
+IPTV_CHANNELS = (
+    {
+        "id": "failarmy",
+        "name": "FailArmy · IPTV",
+        "url": "https://failarmy-international-nl.samsung.wurl.tv/playlist.m3u8",
+        "note": "Samsung TV Plus, 24/7, server-side ads",
+    },
+    {
+        "id": "jflgags",
+        "name": "Just for Laughs Gags · IPTV",
+        "url": "https://distributionsjustepourrire-justforlaughsgags-1-lu.samsung.wurl.tv/playlist.m3u8",
+        "note": "Samsung TV Plus, 24/7, ad breaks marked with CUE-OUT",
+    },
+    {
+        "id": "scares",
+        "name": "Scares by Shudder · IPTV",
+        "url": "https://d3pxo1qcgzxtxs.cloudfront.net/10005/99951349/hls/playlist.m3u8?ads.xumo_channelId=99951349",
+        "note": "Xumo, 24/7, server-side ads",
+    },
+)
+
+
 @app.get("/api/streams")
 def streams() -> dict[str, Any]:
-    """One local live reel: the demo films, with a new ad layout every loop."""
+    """The local demo reel, plus free 24/7 IPTV channels with real ad breaks."""
     from reel import REEL
 
     return {
@@ -457,8 +649,69 @@ def streams() -> dict[str, Any]:
                 "kind": "live",
                 "note": REEL.message,
             },
+            *(
+                {
+                    "id": ch["id"],
+                    "name": ch["name"],
+                    "url": f"/api/tv?u={urllib.parse.quote(ch['url'], safe='')}",
+                    "kind": "live",
+                    "note": ch["note"],
+                }
+                for ch in IPTV_CHANNELS
+            ),
         ]
     }
+
+
+def _tv_link(url: str) -> str:
+    return f"/api/tv?u={urllib.parse.quote(url, safe='')}"
+
+
+@app.get("/api/tv")
+def tv_proxy(u: str):
+    """Same-origin pass-through for IPTV: playlists, keys, init maps and segments.
+
+    Plain def so the blocking fetch runs in the thread pool and never stalls /api/decide.
+    """
+    import re
+
+    from fastapi.responses import Response
+
+    if not u.startswith(("http://", "https://")):
+        raise HTTPException(400, "Only http(s) sources")
+    try:
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = resp.read()
+            final = resp.geturl()
+            content_type = resp.headers.get("Content-Type", "application/octet-stream")
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(exc.code, f"Upstream {exc.reason}") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"Proxy failed: {exc}") from exc
+
+    if data.lstrip()[:7] == b"#EXTM3U":
+        text = data.decode("utf-8", errors="replace")
+
+        def absolute(ref: str) -> str:
+            return _tv_link(urllib.parse.urljoin(final, ref))
+
+        lines = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                lines.append(absolute(stripped))
+            elif 'URI="' in stripped:
+                lines.append(re.sub(r'URI="([^"]+)"', lambda m: f'URI="{absolute(m.group(1))}"', line))
+            else:
+                lines.append(line)
+        return Response(
+            content="\n".join(lines) + "\n",
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "public, max-age=60"})
 
 
 @app.get("/api/live/playlist.m3u8")

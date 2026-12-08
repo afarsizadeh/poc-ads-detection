@@ -1,4 +1,16 @@
-import type { DecisionTick, ModelStatus, StreamInfo } from '../types'
+import type { DecisionTick, ModelName, ModelStatus, StreamInfo } from '../types'
+
+export async function fetchModels(): Promise<{ active: ModelName; models: ModelStatus[] }> {
+  const res = await fetch('/api/models')
+  if (!res.ok) throw new Error('Could not load models')
+  return res.json()
+}
+
+export async function selectModel(name: ModelName): Promise<ModelStatus> {
+  const res = await fetch(`/api/model/select?name=${name}`, { method: 'POST' })
+  if (!res.ok) throw new Error('Could not switch model')
+  return res.json()
+}
 
 export async function fetchStreams(): Promise<StreamInfo[]> {
   const res = await fetch('/api/streams')

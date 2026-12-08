@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   decideFrame,
+  fetchModels,
   fetchStreams,
+  selectModel,
   startModel,
   subscribeModelProgress,
 } from '../lib/api'
@@ -15,7 +17,14 @@ import {
   trimTicks,
   uid,
 } from '../lib/timeline'
-import type { DecisionTick, ModelStatus, ScorePoint, StreamInfo, TimelineSlot } from '../types'
+import type {
+  DecisionTick,
+  ModelName,
+  ModelStatus,
+  ScorePoint,
+  StreamInfo,
+  TimelineSlot,
+} from '../types'
 import { BUFFER_SECONDS, TICK_SECONDS } from '../types'
 import { BroadcastPlayer, type PlaybackTimes } from './BroadcastPlayer'
 import { DecisionLog } from './DecisionLog'
@@ -44,6 +53,8 @@ export function Studio() {
   const [lastProb, setLastProb] = useState(0)
   const [juliaMs, setJuliaMs] = useState<number | null>(null)
   const [holding, setHolding] = useState(true)
+  const [modelName, setModelName] = useState<ModelName>('minus')
+  const modelLabel = model?.label ?? (modelName === 'minus' ? 'Minus v0.3' : 'Julia 2')
 
   useEffect(() => {
     generationRef.current += 1
@@ -52,7 +63,13 @@ export function Studio() {
     setTicks([])
     setScores([])
     setJuliaMs(null)
-  }, [streamId])
+  }, [streamId, modelName])
+
+  const switchModel = (name: ModelName) => {
+    setModelName(name)
+    setModel(null)
+    void selectModel(name).then(setModel).catch(() => undefined)
+  }
 
   useEffect(() => {
     void fetchStreams()
@@ -71,6 +88,9 @@ export function Studio() {
           },
         ])
       })
+    void fetchModels()
+      .then((m) => setModelName(m.active))
+      .catch(() => undefined)
     void startModel().then(setModel).catch(() => undefined)
     return subscribeModelProgress(setModel)
   }, [])
@@ -89,7 +109,7 @@ export function Studio() {
   const decision = latestDecision(ticks, playhead)
   const showAd = manualCover
     ? manualCover.kind === 'ad'
-    : Boolean(decision?.is_ad && decision.source === 'julia2')
+    : Boolean(decision?.is_ad && decision.source !== 'heuristic')
 
   const pump = useCallback(() => {
     if (decidingRef.current) return
@@ -117,7 +137,7 @@ export function Studio() {
       .then((result) => {
         if (generationRef.current !== generation) return
         setLastProb(result.probability)
-        if (result.source === 'julia2') setJuliaMs(result.latency_ms)
+        if (result.source !== 'heuristic') setJuliaMs(result.latency_ms)
         setScores((prev) => {
           const point = {
             t: result.t,
@@ -168,7 +188,7 @@ export function Studio() {
         is_ad: false,
         probability: 0,
         confidence: 0,
-        source: 'julia2',
+        source: modelName,
         latency_ms: 0,
         message: 'Scoring',
         pending: true,
@@ -178,7 +198,7 @@ export function Studio() {
       pump()
       return true
     },
-    [pump],
+    [pump, modelName],
   )
 
   const onClock = useCallback(
@@ -250,16 +270,23 @@ export function Studio() {
           </div>
           <div
             className={`status-chip mono ${model?.status === 'ready' ? 'is-ok' : ''}`}
-            title="How long Julia took on the last frame"
+            title={`How long ${modelLabel} took on the last frame`}
           >
             {model?.status !== 'ready'
               ? (model?.status ?? 'model')
               : juliaMs == null
-                ? 'Julia —'
-                : `Julia ${formatLatency(juliaMs)}`}
+                ? `${modelLabel} —`
+                : `${modelLabel} ${formatLatency(juliaMs)}`}
           </div>
         </div>
         <div className="studio__controls">
+          <label className="select select--model">
+            <span className="sr-only">Model</span>
+            <select value={modelName} onChange={(e) => switchModel(e.target.value as ModelName)}>
+              <option value="minus">Minus v0.3</option>
+              <option value="julia2">Julia 2</option>
+            </select>
+          </label>
           <label className="select">
             <span className="sr-only">Channel</span>
             <select value={streamId} onChange={(e) => setStreamId(e.target.value)}>
@@ -301,7 +328,7 @@ export function Studio() {
               void startModel(true).then(setModel)
             }}
           />
-          <ScoreChart scores={scores} playhead={playhead} />
+          <ScoreChart scores={scores} playhead={playhead} title={modelLabel} />
           <DecisionLog ticks={ticks} bufferSeconds={BUFFER_SECONDS} />
         </div>
       </div>
@@ -310,6 +337,7 @@ export function Studio() {
         slots={slots}
         scores={scores}
         juliaMs={juliaMs}
+        modelLabel={modelLabel}
         playhead={playhead}
         duration={duration}
         onSeek={seek}

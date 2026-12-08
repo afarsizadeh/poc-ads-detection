@@ -5,18 +5,19 @@ import { formatLatency, formatTime } from '../lib/timeline'
 interface Props {
   scores: ScorePoint[]
   playhead: number
+  title: string
 }
 
 const WINDOW = 120
 const WIDTH = 300
 const HEIGHT = 48
 
-export function ScoreChart({ scores, playhead }: Props) {
+export function ScoreChart({ scores, playhead, title }: Props) {
   const latest = scores[scores.length - 1]
   const end = latest ? latest.t : 0
   const start = end - WINDOW
   const visible = scores.filter((score) => score.t >= start - 0.01 && score.t <= end + 0.01)
-  const juliaTimes = scores.filter((score) => score.source === 'julia2' && score.latency_ms != null)
+  const juliaTimes = scores.filter((score) => score.source !== 'heuristic' && score.latency_ms != null)
   const average =
     juliaTimes.length > 0
       ? juliaTimes.reduce((sum, score) => sum + (score.latency_ms ?? 0), 0) / juliaTimes.length
@@ -28,18 +29,18 @@ export function ScoreChart({ scores, playhead }: Props) {
   const showPlay = playhead >= start && playhead <= end + 2
 
   return (
-    <section className="chart" aria-label="Julia 2 scores every 2 seconds">
+    <section className="chart" aria-label={`${title} scores every second`}>
       <div className="chart__head">
-        <h2>Julia 2</h2>
+        <h2>{title}</h2>
         <span className="chart__stats">
-          <span className="mono" title="Average time Julia took on these frames">
+          <span className="mono" title={`Average time ${title} took on these frames`}>
             {average == null ? 'avg —' : `avg ${formatLatency(average)}`}
           </span>
           <span className="mono">{latest ? `${(latest.probability * 100).toFixed(0)}%` : '—'}</span>
         </span>
       </div>
       {visible.length === 0 ? (
-        <p className="muted">A line every 2 seconds, once Julia answers.</p>
+        <p className="muted">A point every second, once the model answers.</p>
       ) : (
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label="Ad probability">
           <line x1={0} x2={WIDTH} y1={thresholdY} y2={thresholdY} className="chart__threshold" />

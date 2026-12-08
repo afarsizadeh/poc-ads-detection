@@ -10,7 +10,7 @@ export function ModelProgress({ status, onRetry }: Props) {
   if (!status) {
     return (
       <div className="model-card" data-enter>
-        <h2>Julia 2</h2>
+        <h2>Model</h2>
         <p className="lead">Checking weights</p>
       </div>
     )
@@ -19,11 +19,14 @@ export function ModelProgress({ status, onRetry }: Props) {
   const pct = Math.round((status.progress || 0) * 100)
   const ready = status.status === 'ready'
   const err = status.status === 'error'
+  const label = status.label ?? 'Julia 2'
 
   return (
     <div className={`model-card ${ready ? 'is-ready' : ''} ${err ? 'is-error' : ''}`} data-enter>
       <div className="model-card__head">
-        <h2>Julia 2 · {status.precision}</h2>
+        <h2>
+          {label} · {status.precision}
+        </h2>
         <span className={`pill pill--${status.status}`}>{status.status}</span>
       </div>
       <p className="lead">{status.message}</p>
@@ -39,7 +42,7 @@ export function ModelProgress({ status, onRetry }: Props) {
             {formatBytes(status.downloaded_bytes)} / {formatBytes(status.total_bytes)}
           </span>
         )}
-        <span>SupersonicLabs/Julia-2</span>
+        <span>{status.repo ?? 'SupersonicLabs/Julia-2'}</span>
       </div>
       {err && (
         <div className="model-error">
@@ -49,7 +52,7 @@ export function ModelProgress({ status, onRetry }: Props) {
           </button>
         </div>
       )}
-      {ready && <p className="hint">Scoring every 2 seconds. Ad at 55% or above.</p>}
+      {ready && <p className="hint">Scoring every second. Ad at 55% or above.</p>}
     </div>
   )
 }

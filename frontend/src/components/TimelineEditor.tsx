@@ -7,6 +7,7 @@ interface Props {
   slots: TimelineSlot[]
   scores: ScorePoint[]
   juliaMs: number | null
+  modelLabel: string
   playhead: number
   duration: number
   onSeek: (t: number) => void
@@ -19,6 +20,7 @@ export function TimelineEditor({
   slots,
   scores,
   juliaMs,
+  modelLabel,
   playhead,
   duration,
   onSeek,
@@ -69,9 +71,9 @@ export function TimelineEditor({
           <span className="mono">Playhead {formatTime(playhead)}</span>
           <span
             className={`badge ${juliaMs == null ? 'badge--wait' : 'badge--ok'}`}
-            title="How long Julia took on the last frame"
+            title={`How long ${modelLabel} took on the last frame`}
           >
-            {juliaMs == null ? 'Julia —' : `Julia ${formatLatency(juliaMs)}`}
+            {juliaMs == null ? `${modelLabel} —` : `${modelLabel} ${formatLatency(juliaMs)}`}
           </span>
         </div>
         <div className="timeline__actions">
@@ -116,7 +118,7 @@ export function TimelineEditor({
         </div>
 
         <div className="timeline__scores" aria-label="Julia score along the seek bar">
-          {scores.length === 0 && <span className="timeline__scores-empty">Julia’s line lands here</span>}
+          {scores.length === 0 && <span className="timeline__scores-empty">The score line lands here</span>}
           <svg className="score-svg" viewBox={`0 0 ${span} 1`} preserveAspectRatio="none" aria-hidden>
             <line
               x1={0}

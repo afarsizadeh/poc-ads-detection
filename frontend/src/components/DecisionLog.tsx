@@ -25,7 +25,7 @@ export function DecisionLog({ ticks, bufferSeconds }: Props) {
               {t.pending ? 'Scoring' : t.is_ad ? 'Ad' : 'Programme'}
             </span>
             <span className="mono">{t.pending ? '—' : `${(t.probability * 100).toFixed(0)}%`}</span>
-            <span className="mono log__time" title={t.pending ? 'Still scoring' : 'Time Julia took on this frame'}>
+            <span className="mono log__time" title={t.pending ? 'Still scoring' : 'Time the model took on this frame'}>
               {t.pending ? '…' : formatLatency(t.latency_ms)}
             </span>
           </li>

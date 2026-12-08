@@ -104,6 +104,7 @@ export function BroadcastPlayer({
 }: Props) {
   const liveRef = useRef<HTMLVideoElement | null>(null)
   const localBufferRef = useRef<HTMLVideoElement | null>(null)
+  const pipRef = useRef<HTMLCanvasElement | null>(null)
   const delayRef = useRef(delaySeconds)
   const lastSeekRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
@@ -155,6 +156,10 @@ export function BroadcastPlayer({
           if (buffer.paused) void buffer.play().catch(() => undefined)
         }
         const bufferT = holding ? 0 : buffer.currentTime || 0
+        const pip = pipRef.current
+        if (pip && !holding && buffer.readyState >= 2 && buffer.videoWidth > 0) {
+          pip.getContext('2d')?.drawImage(buffer, 0, 0, pip.width, pip.height)
+        }
         onClock({ live: liveT, buffer: bufferT, holding }, live)
         const now = performance.now()
         if (now - labelAt > 200) {
@@ -193,19 +198,22 @@ export function BroadcastPlayer({
           crossOrigin="anonymous"
         />
         <AdBlueScreen active={showAd} probability={adProbability} clock={label.buffer} />
+        <video
+          ref={liveRef}
+          className="player__capture"
+          playsInline
+          muted
+          autoPlay
+          controls={false}
+          crossOrigin="anonymous"
+          aria-hidden
+          tabIndex={-1}
+        />
         <div className="player__live">
-          <video
-            ref={liveRef}
-            playsInline
-            muted
-            autoPlay
-            controls={false}
-            crossOrigin="anonymous"
-            aria-label="Realtime broadcast"
-          />
+          <canvas ref={pipRef} width={320} height={180} aria-label="Original broadcast, same delay" />
           <span className="player__live-tag">
-            <span className={`dot ${liveOn ? 'is-live' : ''}`} />
-            Live
+            <span className={`dot ${liveOn && !label.holding ? 'is-live' : ''}`} />
+            Original · {Math.round(delaySeconds)}s
           </span>
         </div>
         {error && <div className="player__error">{error}</div>}

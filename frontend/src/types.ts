@@ -29,7 +29,12 @@ export interface ModelStatus {
   message: string
   error: string | null
   precision: string
+  name?: ModelName
+  label?: string
+  repo?: string
 }
+
+export type ModelName = 'minus' | 'julia2'
 
 export interface ScorePoint {
   t: number
@@ -48,5 +53,5 @@ export interface StreamInfo {
 }
 
 export const BUFFER_SECONDS = 10
-export const TICK_SECONDS = 2
+export const TICK_SECONDS = 1
 export const AD_THRESHOLD = 0.55
