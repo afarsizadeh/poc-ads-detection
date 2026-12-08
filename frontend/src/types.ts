@@ -50,6 +50,8 @@ export interface StreamInfo {
   url: string
   kind: 'live' | 'vod'
   note: string
+  group?: string
+  logo?: string
 }
 
 export const BUFFER_SECONDS = 10

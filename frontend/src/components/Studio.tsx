@@ -7,6 +7,7 @@ import {
   startModel,
   subscribeModelProgress,
 } from '../lib/api'
+import { ChannelPicker } from './ChannelPicker'
 import {
   formatLatency,
   mergeOverlapping,
@@ -326,16 +327,7 @@ export function Studio() {
               <option value="julia2">Julia 2</option>
             </select>
           </label>
-          <label className="select">
-            <span className="sr-only">Channel</span>
-            <select value={streamId} onChange={(e) => setStreamId(e.target.value)}>
-              {streams.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ChannelPicker streams={streams} value={streamId} onChange={setStreamId} />
           <button
             type="button"
             className={`btn ${running ? 'btn--tonal' : 'btn--solid'}`}
@@ -357,6 +349,10 @@ export function Studio() {
               onClock={onClock}
               bufferRef={bufferRef}
               quality={quality}
+              onSkip={() => {
+                const i = streams.findIndex((s) => s.id === stream.id)
+                if (streams.length > 1) setStreamId(streams[(i + 1) % streams.length].id)
+              }}
             />
           )}
         </div>

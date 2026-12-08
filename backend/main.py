@@ -637,11 +637,105 @@ IPTV_CHANNELS = (
 )
 
 
+IPTV_PLAYLISTS = (
+    ("kw", "Kuwait", "https://iptv-org.github.io/iptv/countries/kw.m3u"),
+    ("ae", "UAE", "https://iptv-org.github.io/iptv/countries/ae.m3u"),
+)
+_playlist_cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
+
+
+def _playlist_channels(code: str, country: str, url: str) -> list[dict[str, str]]:
+    """Parse an iptv-org country playlist; cached for an hour, stale copy kept if the fetch fails."""
+    import re
+
+    cached = _playlist_cache.get(code)
+    if cached and time.time() - cached[0] < 3600:
+        return cached[1]
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return cached[1] if cached else []
+
+    out: list[dict[str, str]] = []
+    info: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#EXTINF"):
+            info = line
+        elif line and not line.startswith("#") and info:
+            name = info.rsplit(",", 1)[-1].strip() or "Channel"
+            logo = re.search(r'tvg-logo="([^"]*)"', info)
+            genre = re.search(r'group-title="([^"]*)"', info)
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+            out.append(
+                {
+                    "id": f"{code}-{slug}-{len(out)}",
+                    "name": name,
+                    "url": line,
+                    "group": country,
+                    "logo": logo.group(1) if logo else "",
+                    "note": f"{country} · {genre.group(1) if genre else 'IPTV'}",
+                }
+            )
+            info = None
+    _playlist_cache[code] = (time.time(), out)
+    threading.Thread(target=_probe_channels, args=([ch["url"] for ch in out],), daemon=True).start()
+    return out
+
+
+_dead_channels: set[str] = set()
+
+
+def _probe_channels(urls: list[str]) -> None:
+    """Hide channels whose playlist does not answer, so switching never lands on a dead one."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def alive(url: str) -> bool:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.read(64).lstrip().startswith(b"#EXTM3U")
+        except Exception:  # noqa: BLE001
+            return False
+
+    with ThreadPoolExecutor(8) as pool:
+        for url, ok in zip(urls, pool.map(alive, urls)):
+            if ok:
+                _dead_channels.discard(url)
+            else:
+                _dead_channels.add(url)
+
+
+@app.on_event("startup")
+def _warm_playlists() -> None:
+    def warm() -> None:
+        for code, country, url in IPTV_PLAYLISTS:
+            _playlist_channels(code, country, url)
+
+    threading.Thread(target=warm, daemon=True).start()
+
+
 @app.get("/api/streams")
 def streams() -> dict[str, Any]:
-    """The local demo reel, plus free 24/7 IPTV channels with real ad breaks."""
+    """The local demo reel, free 24/7 IPTV channels with real ad breaks, and country playlists."""
     from reel import REEL
 
+    countries = [
+        {
+            "id": ch["id"],
+            "name": ch["name"],
+            "url": _tv_link(ch["url"]),
+            "kind": "live",
+            "note": ch["note"],
+            "group": ch["group"],
+            "logo": ch["logo"],
+        }
+        for code, country, url in IPTV_PLAYLISTS
+        for ch in _playlist_channels(code, country, url)
+        if ch["url"] not in _dead_channels
+    ]
     return {
         "streams": [
             {
@@ -658,9 +752,11 @@ def streams() -> dict[str, Any]:
                     "url": f"/api/tv?u={urllib.parse.quote(ch['url'], safe='')}",
                     "kind": "live",
                     "note": ch["note"],
+                    "group": "Ad-heavy 24/7",
                 }
                 for ch in IPTV_CHANNELS
             ),
+            *countries,
         ]
     }
 

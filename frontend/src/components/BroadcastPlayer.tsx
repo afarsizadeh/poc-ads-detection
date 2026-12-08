@@ -29,7 +29,10 @@ interface Props {
   onClock: (times: PlaybackTimes, liveVideo: HTMLVideoElement) => void
   bufferRef: React.RefObject<HTMLVideoElement | null>
   quality: Quality
+  onSkip?: () => void
 }
+
+const STALL_MS = 15000
 
 function attachHls(
   video: HTMLVideoElement,
@@ -82,7 +85,7 @@ function attachHls(
         hls.recoverMediaError()
         return
       }
-      onFatal('Live reel interrupted')
+      onFatal('This channel stopped sending video')
     })
   } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
     video.src = src
@@ -108,6 +111,7 @@ export function BroadcastPlayer({
   onClock,
   bufferRef,
   quality,
+  onSkip,
 }: Props) {
   const liveRef = useRef<HTMLVideoElement | null>(null)
   const localBufferRef = useRef<HTMLVideoElement | null>(null)
@@ -118,6 +122,7 @@ export function BroadcastPlayer({
   const lastSeekRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [liveOn, setLiveOn] = useState(false)
+  const [stalled, setStalled] = useState(false)
   const [label, setLabel] = useState({ live: 0, buffer: 0, holding: true })
 
   delayRef.current = delaySeconds
@@ -129,6 +134,11 @@ export function BroadcastPlayer({
     bufferRef.current = buffer
     setError(null)
     setLiveOn(false)
+    setStalled(false)
+    setLabel({ live: 0, buffer: 0, holding: true })
+    const pip = pipRef.current
+    pip?.getContext('2d')?.clearRect(0, 0, pip.width, pip.height)
+    const stallTimer = window.setTimeout(() => setStalled(true), STALL_MS)
 
     const detachLive = attachHls(live, stream, setError, () => 'preview', false)
     const detachBuffer = attachHls(
@@ -141,10 +151,15 @@ export function BroadcastPlayer({
         bufferHlsRef.current = hls
       },
     )
-    const onPlaying = () => setLiveOn(true)
+    const onPlaying = () => {
+      window.clearTimeout(stallTimer)
+      setStalled(false)
+      setLiveOn(true)
+    }
     live.addEventListener('playing', onPlaying)
 
     return () => {
+      window.clearTimeout(stallTimer)
       live.removeEventListener('playing', onPlaying)
       detachLive()
       detachBuffer()
@@ -240,7 +255,41 @@ export function BroadcastPlayer({
             Original · {Math.round(delaySeconds)}s
           </span>
         </div>
-        {error && <div className="player__error">{error}</div>}
+        {(!liveOn || label.holding || error) && (
+          <div className="player__tune" role="status" aria-live="polite">
+            {stream.logo ? (
+              <img className="player__tune-logo" src={stream.logo} alt="" referrerPolicy="no-referrer" />
+            ) : (
+              <span className="player__tune-logo player__tune-logo--blank" aria-hidden>
+                {stream.name.slice(0, 1)}
+              </span>
+            )}
+            <strong className="player__tune-name">{stream.name}</strong>
+            <span className="player__tune-state">
+              {error
+                ? error
+                : stalled
+                  ? 'Not responding. The channel may be offline.'
+                  : !liveOn
+                    ? 'Tuning in…'
+                    : `Filling buffer · ${Math.max(0, Math.ceil(delaySeconds - label.live))}s`}
+            </span>
+            {!error && !stalled && (
+              <span className="player__tune-bar" aria-hidden>
+                <span
+                  style={{
+                    width: liveOn ? `${Math.min(100, (label.live / delaySeconds) * 100)}%` : '8%',
+                  }}
+                />
+              </span>
+            )}
+            {(error || stalled) && onSkip && (
+              <button type="button" className="btn btn--solid" onClick={onSkip}>
+                Skip to next channel
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
